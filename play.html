@@ -28,16 +28,18 @@ const room=new URLSearchParams(location.search).get('room');
 let token=localStorage.getItem('hk-token');
 if(!token){token=Math.random().toString(36).slice(2);localStorage.setItem('hk-token',token)}
 let round=0,left=0,iv;
-const T='hkgame/'+room;let joined=false;
-const conn={open:true,send:m=>client.publish(T+'/up',JSON.stringify({...m,token}),{qos:1})};
-const client=mqtt.connect('wss://broker.hivemq.com:8884/mqtt',{reconnectPeriod:2000});
-client.on('connect',()=>{
-  client.subscribe(T+'/d/'+token,{qos:1},()=>{
-    const j=()=>{if(!joined){conn.send({t:'join'});setTimeout(j,2000)}};j();
+const BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt'],T='hkgame/'+room;let joined=false;const clients=[];
+const conn={open:true,send:m=>{const s=JSON.stringify({...m,token});clients.forEach(c=>c.connected&&c.publish(T+'/up',s,{qos:1}))}};
+BROKERS.forEach(url=>{
+  const client=mqtt.connect(url,{reconnectPeriod:1500,connectTimeout:8000});clients.push(client);
+  client.on('connect',()=>{
+    if(!joined)$('msg').textContent='입장 중...';
+    client.subscribe(T+'/d/'+token,{qos:1},()=>{if(!joined)conn.send({t:'join'})});
   });
+  client.on('error',()=>{});
+  client.on('message',(t,pl)=>{joined=true;on(JSON.parse(pl))});
 });
-client.on('error',()=>$('msg').textContent='연결 오류. 새로고침 해주세요');
-client.on('message',(t,p)=>{joined=true;on(JSON.parse(p))});
+(function j(){if(!joined){conn.send({t:'join'});setTimeout(j,1000)}})();
 function vib(p){navigator.vibrate&&navigator.vibrate(p)}
 let shown='';
 function on(m){

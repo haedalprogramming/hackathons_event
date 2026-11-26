@@ -54,20 +54,23 @@ const alive=()=>Object.keys(players).map(Number).filter(n=>players[n].alive);
 const send=(n,m)=>{const c=players[n]&&players[n].conn;if(c&&c.open)c.send(m)};
 const all=m=>Object.keys(players).forEach(n=>send(+n,m));
 
-const BROKER='wss://broker.hivemq.com:8884/mqtt',T='hkgame/'+room;
-let client;const cc={};
-function conn(tok){return cc[tok]||(cc[tok]={open:true,send:m=>client.publish(T+'/d/'+tok,JSON.stringify(m),{qos:1})})}
+const BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt'],T='hkgame/'+room;
+let clients=[];const cc={};
+function conn(tok){return cc[tok]||(cc[tok]={open:true,send:m=>{const s=JSON.stringify(m);clients.forEach(c=>c.connected&&c.publish(T+'/d/'+tok,s,{qos:1}))}})}
 function init(){
-  client=mqtt.connect(BROKER,{reconnectPeriod:2000});
-  client.on('connect',()=>{
-    client.subscribe(T+'/up');
-    if(!$('qr').firstChild){
-    const u=location.href.replace(/host\.html.*$/,'')+'play.html?room='+room;
-    new QRCode($('qr'),{text:u,width:200,height:200});
-    $('url').textContent=u;$('msg').textContent='참가자를 기다리는 중... (방 '+room+')';}
+  let seen={};
+  BROKERS.forEach(url=>{
+    const client=mqtt.connect(url,{reconnectPeriod:2000,connectTimeout:8000});clients.push(client);
+    client.on('connect',()=>{
+      client.subscribe(T+'/up',{qos:1});
+      if(!$('qr').firstChild){
+        const u=location.href.replace(/host\.html.*$/,'')+'play.html?room='+room;
+        new QRCode($('qr'),{text:u,width:200,height:200});
+        $('url').textContent=u;$('msg').textContent='참가자를 기다리는 중... (방 '+room+')';}
+    });
+    client.on('error',()=>{});
+    client.on('message',(t,p)=>{try{const m=JSON.parse(p);handle(conn(m.token),m)}catch(e){}});
   });
-  client.on('error',e=>{$('msg').textContent='연결 오류: '+e.message});
-  client.on('message',(t,p)=>{try{const m=JSON.parse(p);handle(conn(m.token),m)}catch(e){}});
 }
 function handle(c,m){
   if(m.t==='join'){
