@@ -29,17 +29,28 @@ let token=localStorage.getItem('hk-token');
 if(!token){token=Math.random().toString(36).slice(2);localStorage.setItem('hk-token',token)}
 let round=0,left=0,iv;
 const T='hkgame/'+room;let joined=false;
-const conn={open:true,send:m=>client.publish(T+'/up',JSON.stringify({...m,token}))};
+const conn={open:true,send:m=>client.publish(T+'/up',JSON.stringify({...m,token}),{qos:1})};
 const client=mqtt.connect('wss://broker.hivemq.com:8884/mqtt',{reconnectPeriod:2000});
 client.on('connect',()=>{
-  client.subscribe(T+'/d/'+token,()=>{
+  client.subscribe(T+'/d/'+token,{qos:1},()=>{
     const j=()=>{if(!joined){conn.send({t:'join'});setTimeout(j,2000)}};j();
   });
 });
 client.on('error',()=>$('msg').textContent='연결 오류. 새로고침 해주세요');
 client.on('message',(t,p)=>{joined=true;on(JSON.parse(p))});
 function vib(p){navigator.vibrate&&navigator.vibrate(p)}
+let shown='';
 function on(m){
+  if(m.t==='sync'){
+    const k=m.win?'win':!m.alive?'out':(m.state==='round'?'r'+m.r:'wait');
+    if(k===shown)return;
+    shown=k;
+    if(k==='win')return on({t:'win'});
+    if(k==='out')return on({t:'num',n:m.n,alive:false}),on({t:'out'});
+    if(k==='wait'){$('num').textContent=m.n+'번';$('q').style.display='none';document.body.className='';$('msg').textContent=m.state==='lobby'?'게임 시작을 기다려요...':'✅ 생존! 다음 라운드를 기다려요';return}
+    $('num').textContent=m.n+'번';return on(m.rm);
+  }
+  if(m.t==='round'&&m.r===round&&$('q').style.display==='flex')return;
   if(m.t==='num'){$('num').textContent=m.n+'번';$('msg').textContent=m.alive?'게임 시작을 기다려요...':'탈락했어요 😢'}
   else if(m.t==='spectator'){$('num').textContent='👀';$('msg').textContent='이미 시작되어 관전만 가능해요'}
   else if(m.t==='round'){
@@ -49,9 +60,9 @@ function on(m){
     left=m.sec;clearInterval(iv);iv=setInterval(()=>{left--;$('msg').textContent=`소수파가 생존! 선택하세요 ⏱ ${Math.max(left,0)}`;if(left<=0)clearInterval(iv)},1000);
     $('msg').textContent=`소수파가 생존! 선택하세요 ⏱ ${left}`;vib(100);
   }
-  else if(m.t==='safe'){$('q').style.display='none';$('msg').textContent='✅ 생존! 다음 라운드를 기다려요';vib([100,50,100])}
-  else if(m.t==='out'){clearInterval(iv);$('q').style.display='none';document.body.className='out';$('msg').textContent='💀 탈락했어요. 관전해주세요';vib(400)}
-  else if(m.t==='win'){clearInterval(iv);$('q').style.display='none';document.body.className='win';$('msg').textContent='🏆 당첨!! 화면을 호스트에게 보여주세요!';vib([200,100,200,100,400])}
+  else if(m.t==='safe'){shown='wait';$('q').style.display='none';$('msg').textContent='✅ 생존! 다음 라운드를 기다려요';vib([100,50,100])}
+  else if(m.t==='out'){shown='out';clearInterval(iv);$('q').style.display='none';document.body.className='out';$('msg').textContent='💀 탈락했어요. 관전해주세요';vib(400)}
+  else if(m.t==='win'){shown='win';clearInterval(iv);$('q').style.display='none';document.body.className='win';$('msg').textContent='🏆 당첨!! 화면을 호스트에게 보여주세요!';vib([200,100,200,100,400])}
 }
 function pick(c){
   conn.send({t:'pick',r:round,c});

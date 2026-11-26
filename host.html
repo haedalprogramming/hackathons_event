@@ -56,7 +56,7 @@ const all=m=>Object.keys(players).forEach(n=>send(+n,m));
 
 const BROKER='wss://broker.hivemq.com:8884/mqtt',T='hkgame/'+room;
 let client;const cc={};
-function conn(tok){return cc[tok]||(cc[tok]={open:true,send:m=>client.publish(T+'/d/'+tok,JSON.stringify(m))})}
+function conn(tok){return cc[tok]||(cc[tok]={open:true,send:m=>client.publish(T+'/d/'+tok,JSON.stringify(m),{qos:1})})}
 function init(){
   client=mqtt.connect(BROKER,{reconnectPeriod:2000});
   client.on('connect',()=>{
@@ -138,6 +138,16 @@ $('go').onclick=()=>{
 };
 $('reset').onclick=()=>{if(confirm('초기화하고 새 방을 만들까요?'))location.reload()};
 init();
+// 유실 대비: 2초마다 각 폰에 현재 상태를 다시 전송
+setInterval(()=>{
+  Object.keys(players).forEach(n=>{
+    const p=players[n];if(!p.conn)return;
+    const m={t:'sync',n:+n,alive:p.alive,state,r:round};
+    if(state==='round'&&p.alive)m.rm=roundMsg();
+    if(state==='done'&&p.alive)m.win=true;
+    p.conn.send(m);
+  });
+},2000);
 </script>
 </body>
 </html>
