@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>소수파 서바이벌 · 호스트</title>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0}
@@ -54,17 +54,20 @@ const alive=()=>Object.keys(players).map(Number).filter(n=>players[n].alive);
 const send=(n,m)=>{const c=players[n]&&players[n].conn;if(c&&c.open)c.send(m)};
 const all=m=>Object.keys(players).forEach(n=>send(+n,m));
 
+const BROKER='wss://broker.hivemq.com:8884/mqtt',T='hkgame/'+room;
+let client;const cc={};
+function conn(tok){return cc[tok]||(cc[tok]={open:true,send:m=>client.publish(T+'/d/'+tok,JSON.stringify(m))})}
 function init(){
-  peer=new Peer('hkgame-'+room);
-  peer.on('open',()=>{
+  client=mqtt.connect(BROKER,{reconnectPeriod:2000});
+  client.on('connect',()=>{
+    client.subscribe(T+'/up');
+    if(!$('qr').firstChild){
     const u=location.href.replace(/host\.html.*$/,'')+'play.html?room='+room;
     new QRCode($('qr'),{text:u,width:200,height:200});
-    $('url').textContent=u;$('msg').textContent='참가자를 기다리는 중... (방 '+room+')';
+    $('url').textContent=u;$('msg').textContent='참가자를 기다리는 중... (방 '+room+')';}
   });
-  peer.on('error',e=>{$('msg').textContent='연결 오류: '+e.type});
-  peer.on('connection',c=>{
-    c.on('data',m=>handle(c,m));
-  });
+  client.on('error',e=>{$('msg').textContent='연결 오류: '+e.message});
+  client.on('message',(t,p)=>{try{const m=JSON.parse(p);handle(conn(m.token),m)}catch(e){}});
 }
 function handle(c,m){
   if(m.t==='join'){
@@ -74,7 +77,7 @@ function handle(c,m){
       n=next++;tokens[m.token]=n;players[n]={alive:true};
       $('c'+n).classList.add('in');$('cnt').textContent=Object.keys(players).length;$('go').disabled=false;
     }
-    players[n].conn=c;c.on('close',()=>{});
+    players[n].conn=c;
     c.send({t:'num',n,alive:players[n].alive});
     if(state==='round'&&players[n].alive)c.send(roundMsg());
   }else if(m.t==='pick'&&state==='round'&&m.r===round){

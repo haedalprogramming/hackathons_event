@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>소수파 서바이벌</title>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0}
 body{background:#0b0d1a;color:#fff;font-family:system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;gap:16px}
@@ -27,15 +27,17 @@ const $=id=>document.getElementById(id);
 const room=new URLSearchParams(location.search).get('room');
 let token=localStorage.getItem('hk-token');
 if(!token){token=Math.random().toString(36).slice(2);localStorage.setItem('hk-token',token)}
-let conn,round=0,left=0,iv;
-const peer=new Peer();
-peer.on('open',()=>{
-  conn=peer.connect('hkgame-'+room,{reliable:true});
-  conn.on('open',()=>conn.send({t:'join',token}));
-  conn.on('data',on);
-  conn.on('close',()=>$('msg').textContent='연결이 끊겼어요. 새로고침 해주세요');
+let round=0,left=0,iv;
+const T='hkgame/'+room;let joined=false;
+const conn={open:true,send:m=>client.publish(T+'/up',JSON.stringify({...m,token}))};
+const client=mqtt.connect('wss://broker.hivemq.com:8884/mqtt',{reconnectPeriod:2000});
+client.on('connect',()=>{
+  client.subscribe(T+'/d/'+token,()=>{
+    const j=()=>{if(!joined){conn.send({t:'join'});setTimeout(j,2000)}};j();
+  });
 });
-peer.on('error',()=>$('msg').textContent='방을 찾을 수 없어요. QR을 다시 스캔하세요');
+client.on('error',()=>$('msg').textContent='연결 오류. 새로고침 해주세요');
+client.on('message',(t,p)=>{joined=true;on(JSON.parse(p))});
 function vib(p){navigator.vibrate&&navigator.vibrate(p)}
 function on(m){
   if(m.t==='num'){$('num').textContent=m.n+'번';$('msg').textContent=m.alive?'게임 시작을 기다려요...':'탈락했어요 😢'}
@@ -52,7 +54,6 @@ function on(m){
   else if(m.t==='win'){clearInterval(iv);$('q').style.display='none';document.body.className='win';$('msg').textContent='🏆 당첨!! 화면을 호스트에게 보여주세요!';vib([200,100,200,100,400])}
 }
 function pick(c){
-  if(!conn||!conn.open)return;
   conn.send({t:'pick',r:round,c});
   $('b'+c).className='';$('b'+(c==='A'?'B':'A')).className='dim';vib(30);
 }
