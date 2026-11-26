@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>최후의 1인 · 번호 서바이벌</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#0b0d1a;color:#fff;font-family:system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:16px;overflow-x:hidden}
+h1{font-size:clamp(24px,5vw,44px);letter-spacing:2px;background:linear-gradient(90deg,#ff4d8d,#ffd34d);-webkit-background-clip:text;color:transparent;text-align:center}
+#status{margin:10px 0;font-size:clamp(16px,3vw,24px);min-height:34px;text-align:center}
+#grid{display:grid;grid-template-columns:repeat(8,1fr);gap:10px;width:min(960px,100%)}
+@media(max-width:600px){#grid{grid-template-columns:repeat(5,1fr);gap:6px}}
+.card{aspect-ratio:1;border-radius:14px;background:#1a1f3a;border:2px solid #2b3260;display:flex;align-items:center;justify-content:center;font-size:clamp(18px,3.4vw,34px);font-weight:800;transition:.3s}
+.card.scan{background:#ffd34d;color:#000;transform:scale(1.12);box-shadow:0 0 20px #ffd34d}
+.card.danger{background:#ff4d8d;border-color:#fff;animation:shake .15s infinite}
+.card.out{background:#0f1121;color:#333;border-color:#161a30;transform:scale(.8);text-decoration:line-through}
+.card.win{background:linear-gradient(135deg,#ffd34d,#ff4d8d);color:#000;transform:scale(1.15)}
+@keyframes shake{50%{transform:translateX(3px) rotate(2deg)}}
+#controls{margin:16px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button{font:inherit;font-weight:700;font-size:18px;padding:12px 28px;border:0;border-radius:30px;cursor:pointer;background:linear-gradient(90deg,#ff4d8d,#ff8a4d);color:#fff}
+button.sec{background:#2b3260}
+button:disabled{opacity:.4;cursor:default}
+#log{width:min(960px,100%);font-size:14px;color:#9aa3d6;text-align:center;min-height:20px}
+#final{position:fixed;inset:0;background:#000d;display:none;flex-direction:column;align-items:center;justify-content:center;z-index:5;text-align:center}
+#final.show{display:flex}
+#final .big{font-size:clamp(120px,32vw,300px);font-weight:900;background:linear-gradient(135deg,#ffd34d,#ff4d8d);-webkit-background-clip:text;color:transparent;line-height:1}
+#final .big.spin{animation:pulse .2s infinite}
+@keyframes pulse{50%{transform:scale(1.06)}}
+canvas{position:fixed;inset:0;pointer-events:none;z-index:9}
+</style>
+</head>
+<body>
+<h1>🔥 최후의 1인 · 번호 서바이벌 🔥</h1>
+<div id="status">시작 버튼을 누르면 탈락 라운드가 시작됩니다</div>
+<div id="grid"></div>
+<div id="controls">
+  <button id="start">▶ 게임 시작</button>
+  <button id="reset" class="sec">↺ 초기화</button>
+</div>
+<div id="log"></div>
+<div id="final"><div style="font-size:28px">🏆 최종 당첨 번호 🏆</div><div class="big" id="bigNum">?</div><button class="sec" id="close" style="margin-top:20px">닫기</button></div>
+<canvas id="fx"></canvas>
+<script>
+const N=40, ROUNDS=[20,10,5,3,2,1]; // 라운드별 남는 인원
+const grid=document.getElementById('grid'),status_=document.getElementById('status'),log=document.getElementById('log');
+const startBtn=document.getElementById('start'),resetBtn=document.getElementById('reset');
+const finalEl=document.getElementById('final'),bigNum=document.getElementById('bigNum');
+let cards=[],alive=[],running=false;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// 암호학적 난수로 공정하게 선택
+function rnd(n){const a=new Uint32Array(1),lim=Math.floor(2**32/n)*n;do{crypto.getRandomValues(a)}while(a[0]>=lim);return a[0]%n}
+function shuffle(a){a=[...a];for(let i=a.length-1;i>0;i--){const j=rnd(i+1);[a[i],a[j]]=[a[j],a[i]]}return a}
+
+let ac;function beep(f,d=.08,t='square',v=.05){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.type=t;o.frequency.value=f;g.gain.value=v;o.connect(g);g.connect(ac.destination);o.start();g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+d);o.stop(ac.currentTime+d)}catch(e){}}
+
+function build(){
+  grid.innerHTML='';cards=[];alive=[];
+  for(let i=1;i<=N;i++){const c=document.createElement('div');c.className='card';c.textContent=i;grid.appendChild(c);cards[i]=c;alive.push(i)}
+  status_.textContent='시작 버튼을 누르면 탈락 라운드가 시작됩니다';log.textContent='';
+  startBtn.disabled=false;finalEl.classList.remove('show');
+}
+
+async function scan(pool,ms){ // 스포트라이트가 빠르게 돌다 감속
+  let last=null,delay=40;const end=Date.now()+ms;
+  while(Date.now()<end){
+    if(last)cards[last].classList.remove('scan');
+    last=pool[rnd(pool.length)];cards[last].classList.add('scan');beep(300+rnd(500),.04);
+    await sleep(delay);delay+=3;
+  }
+  if(last)cards[last].classList.remove('scan');
+}
+
+async function round(keep,idx){
+  const out=alive.length-keep;
+  status_.textContent=`라운드 ${idx+1} · ${alive.length}명 → ${keep}명 (${out}명 탈락!)`;
+  await scan(alive,2000);
+  const losers=shuffle(alive).slice(0,out);
+  losers.forEach(n=>cards[n].classList.add('danger'));
+  beep(120,.5,'sawtooth',.08);await sleep(1200);
+  losers.sort((a,b)=>a-b);
+  for(const n of losers){cards[n].classList.remove('danger');cards[n].classList.add('out');beep(200,.05);await sleep(keep>3?60:400)}
+  alive=alive.filter(n=>!losers.includes(n));
+  log.textContent=`탈락: ${losers.join(', ')}번`;
+  await sleep(1000);
+}
+
+async function start(){
+  if(running)return;running=true;startBtn.disabled=true;
+  for(let i=0;i<ROUNDS.length-1;i++){await round(ROUNDS[i],i)}
+  // 최후의 2인 → 슬롯 추첨
+  status_.textContent=`최후의 ${alive.length}인! 운명의 한 번호...`;
+  await sleep(1200);
+  const winner=alive[rnd(alive.length)];
+  finalEl.classList.add('show');bigNum.classList.add('spin');
+  const ms=4000,end=Date.now()+ms;let d=40;
+  while(Date.now()<end){bigNum.textContent=alive[rnd(alive.length)];beep(500+rnd(400),.04);await sleep(d);d+=6}
+  for(let i=0;i<6;i++){bigNum.textContent=alive[i%alive.length];await sleep(300)}
+  bigNum.textContent=winner;bigNum.classList.remove('spin');
+  alive.filter(n=>n!==winner).forEach(n=>cards[n].classList.add('out'));
+  cards[winner].classList.add('win');
+  status_.textContent=`🎉 ${winner}번 당첨! 🎉`;log.textContent=`우승: ${winner}번`;
+  [523,659,784,1047].forEach((f,i)=>setTimeout(()=>beep(f,.4,'triangle',.1),i*150));
+  confetti();running=false;
+}
+
+// 컨페티
+const cv=document.getElementById('fx'),cx=cv.getContext('2d');let parts=[];
+function confetti(){cv.width=innerWidth;cv.height=innerHeight;
+  parts=Array.from({length:250},()=>({x:Math.random()*cv.width,y:-20-Math.random()*cv.height/2,vx:(Math.random()-.5)*4,vy:2+Math.random()*5,s:5+Math.random()*8,c:`hsl(${Math.random()*360},90%,60%)`}));
+  (function f(){cx.clearRect(0,0,cv.width,cv.height);parts.forEach(p=>{p.x+=p.vx;p.y+=p.vy;cx.fillStyle=p.c;cx.fillRect(p.x,p.y,p.s,p.s)});parts=parts.filter(p=>p.y<cv.height);if(parts.length)requestAnimationFrame(f)})()}
+
+startBtn.onclick=start;
+resetBtn.onclick=()=>{if(!running)build()};
+document.getElementById('close').onclick=()=>finalEl.classList.remove('show');
+build();
+</script>
+</body>
+</html>
