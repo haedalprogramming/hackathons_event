@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>소수파 서바이벌</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#0b0d1a;color:#fff;font-family:system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;gap:16px}
+#num{font-size:90px;font-weight:900;background:linear-gradient(135deg,#ffd34d,#ff4d8d);-webkit-background-clip:text;color:transparent;line-height:1}
+#msg{font-size:24px}
+#q{display:none;width:100%;flex-direction:column;gap:14px;flex:1;max-height:60vh}
+#q button{flex:1;border:0;border-radius:20px;color:#fff;font-size:34px;font-weight:800;opacity:1}
+#q button.dim{opacity:.35}
+#bA{background:#3b6dff}#bB{background:#ff4d8d}
+body.out{background:#1a0b10}
+body.win{background:#3a2c00}
+</style>
+</head>
+<body>
+<div id="num">?</div>
+<div id="msg">접속 중...</div>
+<div id="q"><button id="bA"></button><button id="bB"></button></div>
+<script>
+const $=id=>document.getElementById(id);
+const room=new URLSearchParams(location.search).get('room');
+let token=localStorage.getItem('hk-token');
+if(!token){token=Math.random().toString(36).slice(2);localStorage.setItem('hk-token',token)}
+let conn,round=0,left=0,iv;
+const peer=new Peer();
+peer.on('open',()=>{
+  conn=peer.connect('hkgame-'+room,{reliable:true});
+  conn.on('open',()=>conn.send({t:'join',token}));
+  conn.on('data',on);
+  conn.on('close',()=>$('msg').textContent='연결이 끊겼어요. 새로고침 해주세요');
+});
+peer.on('error',()=>$('msg').textContent='방을 찾을 수 없어요. QR을 다시 스캔하세요');
+function vib(p){navigator.vibrate&&navigator.vibrate(p)}
+function on(m){
+  if(m.t==='num'){$('num').textContent=m.n+'번';$('msg').textContent=m.alive?'게임 시작을 기다려요...':'탈락했어요 😢'}
+  else if(m.t==='spectator'){$('num').textContent='👀';$('msg').textContent='이미 시작되어 관전만 가능해요'}
+  else if(m.t==='round'){
+    round=m.r;document.body.className='';$('q').style.display='flex';
+    $('bA').textContent='A\n'+m.q[0];$('bB').textContent='B\n'+m.q[1];
+    $('bA').className=$('bB').className='';
+    left=m.sec;clearInterval(iv);iv=setInterval(()=>{left--;$('msg').textContent=`소수파가 생존! 선택하세요 ⏱ ${Math.max(left,0)}`;if(left<=0)clearInterval(iv)},1000);
+    $('msg').textContent=`소수파가 생존! 선택하세요 ⏱ ${left}`;vib(100);
+  }
+  else if(m.t==='safe'){$('q').style.display='none';$('msg').textContent='✅ 생존! 다음 라운드를 기다려요';vib([100,50,100])}
+  else if(m.t==='out'){clearInterval(iv);$('q').style.display='none';document.body.className='out';$('msg').textContent='💀 탈락했어요. 관전해주세요';vib(400)}
+  else if(m.t==='win'){clearInterval(iv);$('q').style.display='none';document.body.className='win';$('msg').textContent='🏆 당첨!! 화면을 호스트에게 보여주세요!';vib([200,100,200,100,400])}
+}
+function pick(c){
+  if(!conn||!conn.open)return;
+  conn.send({t:'pick',r:round,c});
+  $('b'+c).className='';$('b'+(c==='A'?'B':'A')).className='dim';vib(30);
+}
+$('bA').onclick=()=>pick('A');$('bB').onclick=()=>pick('B');
+document.querySelectorAll('#q button').forEach(b=>b.style.whiteSpace='pre-line');
+</script>
+</body>
+</html>

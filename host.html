@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>소수파 서바이벌 · 호스트</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#0b0d1a;color:#fff;font-family:system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:16px}
+h1{font-size:clamp(24px,4vw,40px);background:linear-gradient(90deg,#ff4d8d,#ffd34d);-webkit-background-clip:text;color:transparent}
+#top{display:flex;gap:24px;align-items:center;margin:12px 0;flex-wrap:wrap;justify-content:center}
+#qr{background:#fff;padding:10px;border-radius:12px}
+#info{font-size:20px;line-height:1.6}
+#info b{color:#ffd34d;font-size:28px}
+#msg{font-size:clamp(20px,3.5vw,34px);margin:10px 0;text-align:center;min-height:44px}
+#bars{display:none;width:min(800px,100%);gap:10px;margin-bottom:10px}
+.bar{flex:1;border-radius:14px;padding:18px;text-align:center;font-size:clamp(20px,4vw,36px);font-weight:800}
+#A{background:#3b6dff}#B{background:#ff4d8d}
+#grid{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;width:min(960px,100%)}
+.card{aspect-ratio:1;border-radius:12px;background:#1a1f3a;border:2px solid #2b3260;display:flex;align-items:center;justify-content:center;font-size:clamp(16px,3vw,30px);font-weight:800;transition:.3s;opacity:.35}
+.card.in{opacity:1}
+.card.picked{border-color:#4dff9a}
+.card.out{background:#0f1121;color:#333;opacity:.5;transform:scale(.85);text-decoration:line-through}
+.card.win{background:linear-gradient(135deg,#ffd34d,#ff4d8d);color:#000;transform:scale(1.2);opacity:1}
+button{font:inherit;font-weight:700;font-size:20px;padding:12px 30px;border:0;border-radius:30px;cursor:pointer;background:linear-gradient(90deg,#ff4d8d,#ff8a4d);color:#fff;margin:10px 5px}
+button:disabled{opacity:.4}
+#log{color:#9aa3d6;text-align:center}
+</style>
+</head>
+<body>
+<h1>📱 소수파 서바이벌</h1>
+<div id="top">
+  <div id="qr"></div>
+  <div id="info">휴대폰으로 QR 스캔!<br>접속 인원 <b id="cnt">0</b> / 40<br><small id="url"></small></div>
+</div>
+<div id="msg">접속 준비 중...</div>
+<div id="bars"><div class="bar" id="A"></div><div class="bar" id="B"></div></div>
+<div id="grid"></div>
+<div><button id="go" disabled>▶ 게임 시작</button><button id="reset" style="background:#2b3260">↺ 초기화</button></div>
+<div id="log"></div>
+<script>
+// 규칙: 매 라운드 A/B 중 하나를 고르면 '소수파'만 생존. 동률이면 무작위, 미선택은 탈락. 최후의 1인이 당첨.
+const MAX=40, SEC=12;
+const QS=[["짜장면","짬뽕"],["강아지","고양이"],["민트초코","반민초"],["부먹","찍먹"],["여름","겨울"],["아침형","저녁형"],["치킨","피자"],["산","바다"],["스마트폰","노트북"],["콜라","사이다"],["떡볶이","순대"],["탕수육 소스: 부먹","탕수육 소스: 찍먹"]];
+const rnd=n=>{const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]%n};
+const $=id=>document.getElementById(id);
+let peer,conns={},players={},tokens={},next=1,state='lobby',round=0,picks={},timer,qpool=[];
+const room=String(1000+rnd(9000));
+const grid=$('grid');
+for(let i=1;i<=MAX;i++){const c=document.createElement('div');c.className='card';c.id='c'+i;c.textContent=i;grid.appendChild(c)}
+const alive=()=>Object.keys(players).map(Number).filter(n=>players[n].alive);
+const send=(n,m)=>{const c=players[n]&&players[n].conn;if(c&&c.open)c.send(m)};
+const all=m=>Object.keys(players).forEach(n=>send(+n,m));
+
+function init(){
+  peer=new Peer('hkgame-'+room);
+  peer.on('open',()=>{
+    const u=location.href.replace(/host\.html.*$/,'')+'play.html?room='+room;
+    new QRCode($('qr'),{text:u,width:200,height:200});
+    $('url').textContent=u;$('msg').textContent='참가자를 기다리는 중... (방 '+room+')';
+  });
+  peer.on('error',e=>{$('msg').textContent='연결 오류: '+e.type});
+  peer.on('connection',c=>{
+    c.on('data',m=>handle(c,m));
+  });
+}
+function handle(c,m){
+  if(m.t==='join'){
+    let n=tokens[m.token];
+    if(!n){
+      if(state!=='lobby'||next>MAX){c.send({t:'spectator'});return}
+      n=next++;tokens[m.token]=n;players[n]={alive:true};
+      $('c'+n).classList.add('in');$('cnt').textContent=Object.keys(players).length;$('go').disabled=false;
+    }
+    players[n].conn=c;c.on('close',()=>{});
+    c.send({t:'num',n,alive:players[n].alive});
+    if(state==='round'&&players[n].alive)c.send(roundMsg());
+  }else if(m.t==='pick'&&state==='round'&&m.r===round){
+    const n=Object.keys(players).find(k=>players[k].conn===c);
+    if(n&&players[n].alive){picks[n]=m.c;$('c'+n).classList.add('picked')}
+  }
+}
+const roundMsg=()=>({t:'round',r:round,q:cur,sec:Math.max(1,Math.round((deadline-Date.now())/1000))});
+let cur,deadline;
+function startRound(){
+  round++;state='round';picks={};
+  if(!qpool.length)qpool=QS.slice().sort(()=>rnd(3)-1);
+  cur=qpool.pop();if(rnd(2))cur=[cur[1],cur[0]];
+  document.querySelectorAll('.card').forEach(c=>c.classList.remove('picked'));
+  $('A').textContent='A · '+cur[0];$('B').textContent='B · '+cur[1];$('bars').style.display='flex';
+  deadline=Date.now()+SEC*1000;
+  all({t:'out_wait'}); alive().forEach(n=>send(n,roundMsg()));
+  Object.keys(players).filter(n=>!players[n].alive).forEach(n=>send(+n,{t:'out'}));
+  tick();
+}
+function tick(){
+  const left=Math.ceil((deadline-Date.now())/1000);
+  $('msg').textContent=`라운드 ${round} · 생존 ${alive().length}명 · 소수파가 살아남는다! ⏱ ${Math.max(left,0)}초`;
+  if(left<=0)return resolve();
+  timer=setTimeout(tick,250);
+}
+function resolve(){
+  state='resolve';
+  const a=alive(),A=[],B=[],none=[];
+  a.forEach(n=>picks[n]==='A'?A.push(n):picks[n]==='B'?B.push(n):none.push(n));
+  let surv,msg;
+  if(!A.length||!B.length){surv=a.filter(n=>!none.includes(n));msg='한쪽으로 쏠림! 이번 라운드는 무효(미선택자만 탈락)';if(!surv.length)surv=a}
+  else{
+    const win=A.length===B.length?(rnd(2)?'A':'B'):(A.length<B.length?'A':'B');
+    surv=win==='A'?A:B;msg=`A ${A.length}명 vs B ${B.length}명 → ${win} 생존!`+(A.length===B.length?' (동률: 무작위)':'');
+  }
+  $('A').textContent=`A · ${cur[0]} (${A.length})`;$('B').textContent=`B · ${cur[1]} (${B.length})`;
+  a.forEach(n=>{
+    if(surv.includes(n))send(n,{t:'safe'});
+    else{players[n].alive=false;$('c'+n).classList.add('out');send(n,{t:'out'})}
+  });
+  document.querySelectorAll('.card').forEach(c=>c.classList.remove('picked'));
+  $('msg').textContent=msg;
+  $('log').textContent=`탈락 ${a.length-surv.length}명 · 남은 인원 ${surv.length}명`;
+  if(surv.length===1)return setTimeout(()=>finish(surv[0]),3500);
+  setTimeout(startRound,4500);
+}
+function finish(w){
+  state='done';$('bars').style.display='none';
+  $('c'+w).classList.add('win');
+  $('msg').textContent=`🎉 ${w}번 최종 당첨! 🎉`;
+  send(w,{t:'win'});
+}
+$('go').onclick=()=>{
+  if(state!=='lobby')return;
+  if(Object.keys(players).length<2){alert('최소 2명 필요');return}
+  $('go').disabled=true;startRound();
+};
+$('reset').onclick=()=>{if(confirm('초기화하고 새 방을 만들까요?'))location.reload()};
+init();
+</script>
+</body>
+</html>
